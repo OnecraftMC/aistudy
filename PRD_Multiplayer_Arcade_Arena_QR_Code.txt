@@ -1,0 +1,1085 @@
+PRODUCT REQUIREMENTS DOCUMENT (PRD)
+PROJECT: MULTIPLAYER ARCADE ARENA VIA QR CODE
+STACK: Node.js + Express.js + Socket.io + Phaser.js + HTML5 Canvas/WebGL + Tailwind CSS
+LANGUAGE: JavaScript or TypeScript (TypeScript preferred for maintainability)
+
+====================================================================
+1. DOCUMENT PURPOSE
+====================================================================
+
+Build a browser-based multiplayer arcade game designed specifically for
+a public exhibition booth. The main game runs on one large display
+(TV/monitor/projector), while visitors use their own smartphones as
+wireless game controllers.
+
+The experience must be zero-friction:
+- No mobile application download.
+- No Play Store/App Store installation.
+- No account creation requirement.
+- Visitors scan a QR Code shown on the main display.
+- The QR Code opens a mobile controller webpage.
+- The visitor joins a game room and immediately controls their character.
+- Multiple visitors can play simultaneously in real time.
+- The main display must be visually attractive enough to draw a crowd.
+- A real-time leaderboard must encourage replay and competition.
+
+Treat this PRD as the source of truth. Do not simplify away any core
+workflow, multiplayer capability, QR joining mechanism, controller
+experience, leaderboard, or real-time architecture.
+
+====================================================================
+2. PRODUCT VISION
+====================================================================
+
+Create a "physical booth arcade" experience using only web technology.
+
+The main display is the center of attention:
+1. Shows the active game.
+2. Shows current players.
+3. Shows a QR Code for joining.
+4. Shows room/session status.
+5. Shows real-time scores.
+6. Shows end-of-round results and leaderboard.
+
+Each smartphone becomes a controller:
+1. Visitor scans QR Code.
+2. Browser opens the controller page.
+3. Visitor enters a short display name or receives an automatically
+   generated name such as "Player #04".
+4. Phone connects to the same game room through Socket.io.
+5. Touch controls send small input messages to the server.
+6. The main display reacts in real time.
+7. At the end of the round, the controller displays the player's result.
+8. Visitor can play again without installing anything.
+
+The product must feel fast, understandable, visually exciting, and
+appropriate for all ages.
+
+====================================================================
+3. TARGET ENVIRONMENT
+====================================================================
+
+MAIN DISPLAY:
+- Desktop/laptop connected to a large TV, monitor, or projector.
+- Landscape orientation.
+- Fullscreen-friendly interface.
+- Optimized for continuous public use.
+- Game should maintain smooth rendering, targeting up to 60 FPS when
+  hardware/browser conditions allow it.
+
+MOBILE CONTROLLER:
+- Modern mobile browsers.
+- Touch-first UI.
+- Responsive to different screen sizes and aspect ratios.
+- Portrait orientation is preferred.
+- No installation.
+- Controller buttons must be large enough for quick public use.
+- Avoid requiring a physical keyboard.
+
+NETWORK:
+- Main display and smartphones communicate through the backend server.
+- Socket.io provides bidirectional real-time communication.
+- The system should minimize latency and unnecessary network traffic.
+- Target perceived input latency should be very low; design for a
+  sub-50 ms target where the network/environment permits it. Do not
+  present sub-50 ms as a hard guarantee because real-world Wi-Fi,
+  device, browser, and server conditions vary.
+
+====================================================================
+4. CORE USER TYPES
+====================================================================
+
+A. DISPLAY OPERATOR
+- Opens /display in the booth.
+- Keeps the display connected to the server.
+- Starts or resets rounds when necessary.
+- Monitors active players and game state.
+- Does not need to manually manage each player's connection.
+
+B. VISITOR / PLAYER
+- Scans QR Code.
+- Joins a room.
+- Enters a name or accepts a generated name.
+- Uses phone touch controls.
+- Plays a short round.
+- Sees their score/result.
+- May immediately join another round.
+
+====================================================================
+5. APPLICATION ROUTES / SURFACES
+====================================================================
+
+Implement at minimum:
+
+/display
+Main game display:
+- QR Code
+- Room ID/status
+- Game canvas
+- Player rendering
+- Score/state UI
+- Join notifications
+- Countdown
+- Game-over screen
+- Leaderboard
+
+/controller
+Mobile controller:
+- Room validation
+- Join form
+- Player identity/name
+- Connection status
+- Touch controls
+- Score/status
+- Round state
+- Results
+- Play-again/rejoin flow
+
+/ (optional)
+Landing/instructions page for the booth or development convenience.
+
+The server may use query parameters such as:
+/controller?room=ROOM123
+
+The generated QR Code must point to the correct controller URL and
+contain the active room identifier.
+
+====================================================================
+6. ROOM AND SESSION MODEL
+====================================================================
+
+The system must use a room-based multiplayer model.
+
+At display initialization:
+1. Server creates or assigns a unique Room ID.
+2. Display joins/registers that room.
+3. Server associates the display session with the room.
+4. Display requests or receives a QR Code URL containing the room ID.
+
+Example:
+https://pameran-game.com/controller?room=ROOM123
+
+Room responsibilities:
+- Identify one active display session.
+- Track connected players.
+- Track each player's socket/session identity.
+- Track current round state.
+- Prevent players from accidentally joining an unrelated room.
+- Allow a room to be reset/recreated after a round or booth reset.
+
+A player may only control their own entity.
+
+If a player disconnects:
+- Remove or mark them inactive.
+- Stop accepting control input from that disconnected session.
+- Update the display.
+- Do not crash or reset the entire game.
+- Handle temporary reconnects gracefully where practical.
+
+====================================================================
+7. END-TO-END WORKFLOW
+====================================================================
+
+WORKFLOW A - DISPLAY INITIALIZATION
+
+1. Open /display.
+2. Establish Socket.io connection.
+3. Server creates/assigns a unique room.
+4. Display registers itself as the host/display client.
+5. Server returns room information.
+6. Display generates and shows a QR Code.
+7. Display shows a clear "Scan to Join" call to action.
+8. Display remains in lobby/waiting state until players join or the
+   operator starts a round.
+
+WORKFLOW B - PLAYER JOINS
+
+1. Visitor scans the QR Code with phone camera.
+2. Browser opens /controller?room=ROOM_ID.
+3. Controller validates the room.
+4. Controller opens a Socket.io connection.
+5. Visitor enters a short player name OR chooses auto-generated name.
+6. Client sends join request to server.
+7. Server validates the requested name/room and assigns a unique player ID.
+8. Server sends successful join state to the controller.
+9. Server notifies the display.
+10. Display shows a "Player joined" notification.
+11. A player entity appears in the arena, initially in a safe/spawn state.
+12. Controller changes to active control UI.
+
+WORKFLOW C - ROUND START
+
+1. Display shows all joined players.
+2. Display may show a short countdown such as 3-2-1-GO.
+3. Server transitions the room from LOBBY to COUNTDOWN and then ACTIVE.
+4. Controller transitions to ACTIVE.
+5. All players start under the same authoritative round state.
+6. Inputs can now affect player entities.
+
+WORKFLOW D - REAL-TIME INPUT LOOP
+
+1. Player presses/touches a controller button.
+2. Controller sends a compact Socket.io input event.
+3. Server validates the event:
+   - Correct room
+   - Correct player/socket
+   - Valid input type
+   - Valid round state
+4. Server updates authoritative gameplay/player state.
+5. Server broadcasts the relevant state/update to display clients and,
+   where needed, other players.
+6. Phaser renders the updated game state.
+7. The controller may receive lightweight feedback such as score,
+   active/inactive state, hit feedback, or round timer.
+
+Do NOT continuously send large serialized game objects when a small
+input command is sufficient. Keep network payloads compact.
+
+WORKFLOW E - ROUND END
+
+1. Server detects the win/end condition:
+   - Timer reaches zero, OR
+   - Game-specific victory/elimination condition is satisfied.
+2. Server transitions room to GAME_OVER.
+3. Input processing stops.
+4. Final scores are calculated and frozen.
+5. Display shows a visually prominent results screen.
+6. Controller shows the player's final result.
+7. Server updates the persistent/global leaderboard when applicable.
+8. Display shows the leaderboard.
+9. The system provides a clear option to start/join the next round.
+
+WORKFLOW F - PLAY AGAIN
+
+The play-again experience must not require downloading anything again.
+Where appropriate:
+- Preserve the controller connection.
+- Reuse the player's browser session.
+- Rejoin the next room/round automatically or with one clear action.
+- Do not force unnecessary name re-entry.
+
+====================================================================
+8. GAME DESIGN REQUIREMENTS
+====================================================================
+
+The game must be simple enough that a first-time visitor can understand
+the objective within seconds.
+
+Preferred initial game type:
+SPACE DODGING / 2D BATTLE ARENA
+
+Concept:
+- Each player controls a small spaceship.
+- Players move around an arena.
+- Example controls: LEFT, RIGHT, FIRE.
+- Avoid hazards such as meteors.
+- Optionally interact/attack with other players.
+- Survive or score as much as possible within a short round.
+- Target round duration: approximately 60-120 seconds.
+
+Alternative game modes may be implemented later:
+1. Arcade Racing / Bumper Cars
+2. Fruit / Coin Catcher
+
+The architecture should be modular enough that the core multiplayer
+room/controller system can support different game modes without
+rewriting the entire application.
+
+====================================================================
+9. GAME STATE MACHINE
+====================================================================
+
+Use an explicit server-side room state model.
+
+Recommended states:
+
+LOBBY
+- QR Code visible.
+- Players can join.
+- Game is not active.
+
+COUNTDOWN
+- Players are locked into the starting state.
+- Short countdown shown.
+
+ACTIVE
+- Inputs accepted.
+- Game logic running.
+- Scores updating.
+
+PAUSED (optional)
+- Useful for operator/admin intervention.
+
+GAME_OVER
+- Inputs disabled.
+- Final results displayed.
+- Leaderboard update performed.
+
+RESETTING
+- Old player/game state cleared or prepared for next round.
+
+A state transition must be validated server-side.
+
+Example:
+LOBBY -> COUNTDOWN -> ACTIVE -> GAME_OVER -> LOBBY
+
+Do not allow clients to arbitrarily change server state.
+
+====================================================================
+10. MULTIPLAYER AUTHORITY MODEL
+====================================================================
+
+The server should be authoritative for critical multiplayer state.
+
+At minimum, the server should validate:
+- Room membership
+- Player identity/session
+- Whether the round accepts input
+- Allowed input commands
+- Score updates
+- Round end condition
+- Final score/result
+- Leaderboard submission
+
+The client is responsible for:
+- UI
+- Touch input collection
+- Rendering via Phaser
+- Local visual feedback
+- Displaying server-provided state
+
+Do not trust the mobile controller to directly set its score,
+position, winner status, or other authoritative gameplay values.
+
+====================================================================
+11. SOCKET.IO EVENT CONTRACT
+====================================================================
+
+Define a clear, documented event contract. Names may differ, but the
+architecture must provide equivalent capabilities.
+
+Suggested events:
+
+CLIENT -> SERVER
+- display:create
+- display:join
+- player:join
+- player:leave
+- game:start
+- input:press
+- input:release (if needed)
+- game:request-next-round
+- player:reconnect
+
+SERVER -> CLIENT
+- room:created
+- room:state
+- player:joined
+- player:left
+- game:countdown
+- game:start
+- game:state
+- player:update
+- player:score
+- player:hit
+- game:over
+- leaderboard:update
+- error
+- reconnect/state-sync
+
+For input messages, prefer compact structures such as:
+{
+  action: "left",
+  active: true
+}
+
+or equivalent.
+
+Never trust arbitrary client-provided score/state data.
+
+====================================================================
+12. CONTROLLER UX REQUIREMENTS
+====================================================================
+
+The controller must feel like a game controller, not a normal website form.
+
+JOIN SCREEN:
+- Game/booth branding.
+- Room verification.
+- Name field with sensible short max length.
+- "Join Game" primary action.
+- Clear connection feedback.
+
+ACTIVE CONTROLLER:
+- Large touch targets.
+- Strong visual hierarchy.
+- Controls always easy to locate.
+- Optional vibration feedback using navigator.vibrate where supported.
+- Visual press states for buttons.
+- Prevent accidental page scrolling during active controls.
+- Avoid tiny text.
+- Keep controls usable with one or two thumbs.
+
+Examples:
+- Left
+- Right
+- Fire / Action
+
+The exact layout should adapt to the selected game mode.
+
+CONNECTION STATUS:
+The controller must clearly communicate:
+- Connecting
+- Connected
+- Waiting for round
+- Active
+- Round ended
+- Disconnected/reconnecting
+- Room unavailable/full when applicable
+
+Do not silently fail when the socket disconnects.
+
+====================================================================
+13. MAIN DISPLAY UX REQUIREMENTS
+====================================================================
+
+The display is the primary public-facing experience.
+
+LOBBY:
+- Large "SCAN TO JOIN" message.
+- Large QR Code.
+- Room/status indicator.
+- Player count.
+- Joined-player list or compact avatars/names.
+- Short instructions.
+- Visually attractive animated background.
+
+DURING GAME:
+- Phaser game canvas dominates the screen.
+- Player entities are easy to identify.
+- Player names and/or score indicators are readable.
+- Timer is clearly visible.
+- Important game events have visual feedback.
+- Avoid cluttering the game area with excessive UI.
+
+JOIN NOTIFICATION:
+When a new player joins:
+- Brief, noticeable but non-blocking notification.
+- Player appears in arena/lobby list immediately.
+
+GAME OVER:
+- Strong transition.
+- Winner/top players are highlighted.
+- Final scores are visible.
+- Leaderboard is visible.
+- QR Code or join prompt may remain visible so new visitors can join
+  the next round.
+
+====================================================================
+14. LEADERBOARD REQUIREMENTS
+====================================================================
+
+The project must include a global/persistent leaderboard for the
+exhibition session and ideally across the event.
+
+Leaderboard should:
+- Rank players by score according to the game's scoring rules.
+- Display player name and score.
+- Highlight the current player's result.
+- Update in real time when a round finishes.
+- Encourage competition and replay.
+
+Recommended:
+- Top 10 leaderboard.
+- Persistent storage rather than process memory alone.
+
+For an exhibition MVP, an embedded database such as SQLite is acceptable.
+A larger deployment may use PostgreSQL or another production database.
+
+Leaderboard rules must be explicit:
+- Validate score server-side.
+- Define how ties are handled.
+- Prevent duplicate or obviously invalid submissions.
+- Sanitize displayed player names.
+
+====================================================================
+15. DATA MODEL
+====================================================================
+
+Recommended core entities:
+
+ROOM
+- roomId
+- displaySocketId / host identifier
+- status
+- gameMode
+- createdAt
+- currentRoundId
+
+PLAYER
+- playerId
+- socketId / connection identifier
+- roomId
+- displayName
+- score
+- status
+- connectedAt
+- currentGameState reference as needed
+
+ROUND
+- roundId
+- roomId
+- startTime
+- endTime
+- status
+- gameMode
+
+LEADERBOARD ENTRY
+- id
+- displayName
+- score
+- gameMode
+- timestamp
+- optional roundId/event identifier
+
+Do not store unnecessary personal data.
+
+====================================================================
+16. SECURITY AND ROBUSTNESS
+====================================================================
+
+Even though the application is an exhibition game, it must not rely
+on client trust.
+
+Implement:
+- Input validation.
+- Room validation.
+- Socket/session ownership checks.
+- Name length limits.
+- HTML escaping/sanitization for player names.
+- Basic rate limiting/throttling for abusive input event spam.
+- Server-authoritative score handling.
+- Protection against submitting arbitrary scores.
+- Graceful handling of invalid/expired rooms.
+- Graceful socket disconnect/reconnect.
+- Error boundaries so one malformed client does not crash the game.
+
+Do not expose secrets or credentials in frontend source.
+
+====================================================================
+17. REAL-TIME PERFORMANCE REQUIREMENTS
+====================================================================
+
+Prioritize low-latency interaction.
+
+Requirements:
+- Use Socket.io for bidirectional real-time communication.
+- Keep input payloads small.
+- Avoid sending redundant state.
+- Avoid expensive database operations inside the high-frequency input loop.
+- Use a stable server game/update loop where appropriate.
+- Render game visuals with Phaser using Canvas/WebGL.
+- Keep display rendering independent from controller UI rendering.
+- Use interpolation/smoothing on the display if needed to reduce visual
+  jitter.
+- Do not claim guaranteed latency values; treat sub-50 ms as an
+  environmental target.
+
+The architecture must remain stable when multiple players are active.
+
+The MVP should be designed to support multiple simultaneous players.
+The actual maximum must be configurable and documented rather than
+hard-coded without explanation.
+
+====================================================================
+18. PHASER.JS GAME REQUIREMENTS
+====================================================================
+
+Use Phaser.js for the main game display unless there is a strong reason
+to use another HTML5 Canvas approach.
+
+Phaser responsibilities:
+- Game scene lifecycle.
+- Sprite rendering.
+- Animation.
+- Collision/physics where needed.
+- Camera/background effects.
+- Player visualization.
+- Effects for hit/score/death/win events.
+- HUD integration.
+
+Keep networking logic separated from rendering/game presentation where
+practical.
+
+Recommended structure:
+- Boot/Preload scene
+- Lobby scene or lobby overlay
+- Countdown scene/state
+- MainGame scene
+- GameOver/Results scene
+
+Assets should be modular and replaceable.
+
+====================================================================
+19. FRONTEND TECHNOLOGY REQUIREMENTS
+====================================================================
+
+Use:
+- HTML5
+- JavaScript or TypeScript
+- Tailwind CSS
+- Phaser.js
+- Socket.io client
+
+Use responsive CSS and touch-friendly interactions.
+
+Accessibility/basic usability:
+- Strong contrast.
+- Large buttons.
+- Clear state labels.
+- Do not require sound to understand the game.
+- Avoid relying on vibration as the only feedback mechanism.
+
+====================================================================
+20. BACKEND TECHNOLOGY REQUIREMENTS
+====================================================================
+
+Use:
+- Node.js
+- Express.js
+- Socket.io
+- Database layer for leaderboard persistence
+
+Backend responsibilities:
+- Serve application pages/assets.
+- Create/manage rooms.
+- Manage Socket.io connections.
+- Authenticate/validate room and player ownership at a lightweight
+  application level.
+- Run authoritative multiplayer state.
+- Validate input.
+- Calculate/validate scores.
+- Manage round lifecycle.
+- Persist leaderboard results.
+- Broadcast room/game state.
+
+Organize code into clear modules rather than putting all logic into one
+server file.
+
+====================================================================
+21. SUGGESTED PROJECT STRUCTURE
+====================================================================
+
+Use a maintainable structure similar to:
+
+/project
+  /server
+    index.ts or index.js
+    /rooms
+    /game
+    /socket
+    /leaderboard
+    /services
+    /utils
+
+  /client
+    /display
+      index.html
+      /game
+      /ui
+    /controller
+      index.html
+      /ui
+      /socket
+
+  /shared
+    /types
+    /constants
+    /protocol
+
+  /public
+    /assets
+    /styles
+
+  package.json
+  tsconfig.json (if TypeScript)
+  README.md
+  .env.example
+
+The exact structure may differ, but separation of concerns is required.
+
+====================================================================
+22. ADMIN / OPERATOR CONTROLS
+====================================================================
+
+Provide a simple operator mechanism for:
+- Start round
+- Reset round
+- Return to lobby
+- Optionally pause
+- Optionally change game mode
+
+The operator workflow must be fast enough for public exhibition use.
+
+Do not require a complicated admin dashboard for MVP unless it clearly
+improves the booth operation.
+
+An operator-only keyboard shortcut panel or simple hidden/admin controls
+may be acceptable.
+
+====================================================================
+23. ERROR STATES
+====================================================================
+
+Handle at minimum:
+
+PLAYER:
+- Invalid room
+- Room closed
+- Room full
+- Duplicate/invalid name
+- Socket disconnected
+- Reconnecting
+- Server unavailable
+- Round already started
+- Round ended
+
+DISPLAY:
+- Socket disconnected
+- Server unavailable
+- Room creation failure
+- No players
+- Game state desynchronization
+
+Show useful human-readable messages instead of raw technical errors.
+
+====================================================================
+24. VISUAL DESIGN DIRECTION
+====================================================================
+
+The visual identity should feel:
+- Arcade
+- Energetic
+- Modern
+- Futuristic
+- High contrast
+- Exhibition-friendly
+- Immediately understandable from several meters away
+
+The display should prioritize visual excitement:
+- Animated backgrounds
+- Clear player effects
+- Score popups
+- Countdown animation
+- Join notifications
+- Victory animation
+- Large typography for major events
+
+Do not over-design the controller with unnecessary decorative UI.
+Controller priority is clarity and responsiveness.
+
+====================================================================
+25. AUDIO / HAPTICS
+====================================================================
+
+Optional but recommended:
+- Sound effects for join, countdown, hit, score, and victory.
+- Web Audio/browser restrictions must be respected.
+- Do not make the application unusable when audio is blocked.
+
+Controller:
+- Use navigator.vibrate when supported for meaningful feedback such
+  as hits or scoring.
+- Vibration is optional and must not be the only form of feedback.
+
+====================================================================
+26. ZERO-FRICTION PRINCIPLE
+====================================================================
+
+Every design decision must minimize friction.
+
+Avoid:
+- Mandatory account registration.
+- App download.
+- Complicated configuration for visitors.
+- Long forms.
+- Passwords.
+- Unnecessary permissions.
+- Instructions longer than necessary.
+
+Ideal journey:
+SCAN -> ENTER NAME -> JOIN -> PLAY -> SEE RESULT -> PLAY AGAIN
+
+The first-time visitor should understand the primary interaction almost
+immediately.
+
+====================================================================
+27. OBSERVABILITY / DEBUGGING
+====================================================================
+
+Provide development-friendly diagnostics:
+- Server logs for room lifecycle.
+- Connection/disconnection logs.
+- Basic room/player counts.
+- Error logging.
+- Optional debug overlay for development only.
+
+Do not expose sensitive server information to public visitors.
+
+====================================================================
+28. DEPLOYMENT REQUIREMENTS
+====================================================================
+
+The project should be deployable as a normal Node.js web service.
+
+Provide:
+- package.json scripts
+- environment variable example
+- production start command
+- build command if TypeScript is used
+- instructions for local LAN testing
+- instructions for public deployment
+- HTTPS guidance for public deployment
+- instructions for connecting the booth display and phones to the same
+  network when running locally
+
+Important:
+- Browsers may impose security requirements around modern APIs and
+  network contexts.
+- Public deployment should use HTTPS.
+- The QR Code should point to the correct externally reachable
+  controller URL.
+
+====================================================================
+29. TESTING REQUIREMENTS
+====================================================================
+
+The AI implementing this PRD must create tests or at minimum a strong
+manual test plan for:
+
+ROOM:
+- Room creation
+- Room validation
+- Room reset
+- Multiple players joining
+
+PLAYER:
+- Join
+- Leave
+- Reconnect
+- Duplicate names
+- Invalid input
+- Room mismatch
+
+GAME:
+- Lobby -> Countdown -> Active
+- Active -> Game Over
+- Reset -> Lobby
+- Input handling
+- Collision/score behavior
+- Timer
+- Simultaneous inputs
+
+LEADERBOARD:
+- Score submission
+- Ranking
+- Tie handling
+- Persistence
+- Refresh/reload behavior
+- Sanitized names
+
+NETWORK:
+- Temporary disconnect
+- Reconnect
+- Latency/jitter simulation if practical
+- Multiple simultaneous clients
+
+UX:
+- Mobile portrait layout
+- Large-screen display
+- QR scan workflow
+- Controller button responsiveness
+
+====================================================================
+30. ACCEPTANCE CRITERIA
+====================================================================
+
+The application is considered MVP-complete only when all of the
+following are true:
+
+1. A display can open /display and receive a unique room.
+2. A visible QR Code can be scanned by a smartphone.
+3. The QR Code opens a controller URL containing the correct room ID.
+4. A visitor can join without installing an app.
+5. A visitor can enter a display name or receive an automatic player name.
+6. Multiple visitors can join the same room.
+7. Each visitor receives a unique controllable player entity.
+8. Touch input from the phone reaches the server through Socket.io.
+9. The server validates the input and updates authoritative state.
+10. The main Phaser display reflects player input in real time.
+11. Multiple players can act at the same time without replacing one
+    another's state.
+12. The game has a clear start/countdown/active/end lifecycle.
+13. A round ends using a deterministic server-validated condition.
+14. Final scores are calculated and displayed.
+15. A leaderboard ranks results.
+16. Leaderboard results can persist beyond a single browser refresh.
+17. Controllers clearly indicate connection and game state.
+18. A disconnected player does not crash/reset the room.
+19. The system handles invalid rooms and invalid input gracefully.
+20. The interface is optimized for a public exhibition environment.
+21. The system is structured so a second game mode can be added without
+    rewriting the entire networking architecture.
+22. The project includes setup, run, test, and deployment documentation.
+
+====================================================================
+31. NON-FUNCTIONAL REQUIREMENTS
+====================================================================
+
+PERFORMANCE:
+- Smooth display rendering.
+- Low perceived input latency.
+- Compact socket payloads.
+- Avoid blocking operations in the real-time loop.
+
+RELIABILITY:
+- One client error must not crash the room/server.
+- Reconnection handling must be considered.
+- Room state must remain consistent.
+
+SCALABILITY:
+- Multiple concurrent players in a room.
+- Configurable maximum player count.
+- Architecture should permit additional rooms in a future version.
+
+MAINTAINABILITY:
+- Clear modules.
+- Reusable shared types/constants.
+- Documented Socket.io protocol.
+- Avoid magic numbers and duplicated business logic.
+
+USABILITY:
+- First-time visitors can understand the flow quickly.
+- Touch targets are large.
+- Display is readable at a distance.
+
+SECURITY:
+- Validate all client input.
+- Server-authoritative scoring.
+- Sanitize displayed names.
+- No secrets in client code.
+
+====================================================================
+32. IMPORTANT IMPLEMENTATION RULES FOR THE BUILDING AI
+====================================================================
+
+When generating the implementation, follow these rules strictly:
+
+1. Do not build a static mockup pretending to be multiplayer.
+   The application must have real Socket.io communication.
+
+2. Do not implement fake/local-only multiplayer.
+   Multiple browser instances must communicate through the real server.
+
+3. Do not let the controller directly set authoritative score or game state.
+
+4. Do not remove QR-based joining from the primary workflow.
+
+5. Do not require a native mobile app.
+
+6. Do not require visitor account registration.
+
+7. Do not collapse display and controller into one generic page.
+   They are distinct user experiences.
+
+8. Keep the server authoritative for critical multiplayer state.
+
+9. Keep game rendering and networking sufficiently separated so the game
+   can be replaced or expanded later.
+
+10. Use clear shared event/type definitions so client and server agree
+    on the realtime protocol.
+
+11. Include graceful handling for disconnection, invalid rooms, and
+    malformed input.
+
+12. Keep the public booth experience extremely simple:
+    SCAN -> JOIN -> PLAY -> RESULT.
+
+13. Prioritize a functioning end-to-end MVP over decorative complexity.
+
+14. Do not hard-code implementation assumptions that prevent the
+    architecture from supporting alternative game modes.
+
+15. Provide complete runnable code, setup instructions, environment
+    configuration, and testing instructions.
+
+====================================================================
+33. RECOMMENDED MVP BUILD ORDER
+====================================================================
+
+Phase 1:
+- Node.js + Express server
+- Socket.io connection
+- Display page
+- Controller page
+- Room creation/joining
+- QR generation
+
+Phase 2:
+- Player lifecycle
+- Real-time input
+- Server-authoritative game state
+- Phaser rendering
+- Basic game loop
+
+Phase 3:
+- Countdown
+- Scoring
+- Game over
+- Results
+- Rejoin/play-again flow
+
+Phase 4:
+- Persistent leaderboard
+- Visual polish
+- Haptic feedback
+- Sound
+- Connection/reconnect UX
+
+Phase 5:
+- Testing
+- Performance tuning
+- LAN testing with multiple phones
+- Production deployment hardening
+
+====================================================================
+34. FINAL PRODUCT EXPERIENCE
+====================================================================
+
+The finished product should feel like a real exhibition arcade rather
+than a normal website.
+
+A visitor should see a large animated game and a prominent QR Code,
+scan it, become a player within seconds, use the phone as a controller,
+see their character react on the big screen, compete with other
+visitors, finish the round, see their score and the global leaderboard,
+and immediately want to try again.
+
+The strongest product priorities, in order, are:
+
+1. Reliable end-to-end multiplayer.
+2. Extremely simple QR join flow.
+3. Responsive smartphone controller.
+4. Visually engaging large-screen gameplay.
+5. Server-authoritative and fair scoring.
+6. Persistent competitive leaderboard.
+7. Robust handling of disconnects/errors.
+8. Architecture that can support additional game modes.
+
+The implementation must preserve the core concept:
+ONE BIG SCREEN + MANY PHONES + ONE REAL-TIME GAME ROOM + QR CODE JOINING.
+
+====================================================================
+END OF PRD
+====================================================================

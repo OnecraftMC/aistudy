@@ -1,0 +1,11 @@
+{
+  "skillOverrides": {
+    "prd": "off",
+    "caveman": "off"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git init *)"
+    ]
+  }
+}

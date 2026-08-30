@@ -1,0 +1,109 @@
+# Panduan Deploy AI Study Battle
+
+## 1. Testing Lokal (Development)
+
+Jalankan perintah berikut di terminal (dalam direktori proyek):
+
+```bash
+npm install
+npm run dev
+```
+
+Buka di browser:
+- **Display (layar besar)**: http://localhost:3000/display
+- **Controller (ponsel)**: scan QR code di layar display, atau buka manual `http://localhost:3000/controller?room=XXXXXX` (ganti XXXXXX dengan kode ruang yang muncul di display).
+
+---
+
+## 2. Testing di Jaringan LAN (untuk akses dari ponsel/hp lain)
+
+1. Salin `.env.example` menjadi `.env`:
+   ```bash
+   copy .env.example .env
+   ```
+2. Edit `.env`, set `PUBLIC_BASE_URL` ke IP lokal komputer (misal `http://192.168.1.100:3000`).
+3. Jalankan ulang `npm run dev`.
+4. QR code di display akan otomatis mengarah ke IP tersebut, sehingga ponsel bisa scan dan join.
+
+> **Catatan**: Pastikan firewall mengizinkan port 3000.
+
+---
+
+## 3. Deployment ke Production
+
+### Opsi A — Render.com (termudah untuk full‑stack Node.js)
+
+- Push kode ke GitHub repo.
+- Buat **Web Service** di Render, pilih repo, isi:
+  - Build command: `npm install && npm run build`
+  - Start command: `npm start`
+  - Environment variables:
+    - `PUBLIC_BASE_URL` = URL Render (misal `https://ai-study-battle.onrender.com`)
+    - `PORT` = (biarkan kosong, Render isi otomatis)
+- Database SQLite akan tersimpan di disk sementara (ephemeral). Untuk production sebaiknya ganti ke PostgreSQL (lihat catatan di bawah).
+
+### Opsi B — Heroku
+
+- Push ke Heroku, set buildpack Node.js.
+- Tambahkan `PUBLIC_BASE_URL` di Settings > Config Vars.
+- Jalankan `heroku open` setelah deploy.
+
+### Opsi C — VPS (DigitalOcean, AWS EC2, dll.)
+
+1. Install Node.js di VPS.
+2. Clone repo:
+   ```bash
+   git clone <repo-url>
+   cd Claude-project
+   ```
+3. Install dependensi dan build:
+   ```bash
+   npm install
+   npm run build
+   ```
+4. Jalankan dengan PM2:
+   ```bash
+   npm install -g pm2
+   pm2 start npm --name "ai-study-battle" -- start
+   pm2 save
+   ```
+5. Setup Nginx sebagai reverse proxy ke port 3000 (dengan WebSocket support):
+   ```nginx
+   location / {
+       proxy_pass http://localhost:3000;
+       proxy_http_version 1.1;
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection 'upgrade';
+       proxy_set_header Host $host;
+       proxy_cache_bypass $http_upgrade;
+   }
+   ```
+6. Pastikan `PUBLIC_BASE_URL` di `.env` diisi dengan domain/public IP VPS.
+
+### Opsi D — Split Deployment (Display + Controller static, Server terpisah)
+
+- Build frontend (`npm run build`) menghasilkan file di `dist/` – Anda bisa hosting di Vercel/Netlify untuk bagian display dan controller.
+- Server (Socket.io + game logic + leaderboard) tetap perlu dijalankan di Node.js (gunakan opsi C untuk server). Pastikan CORS di server diatur (sudah ada di `src/server/index.ts`).
+
+---
+
+## 4. Catatan Penting untuk Production
+
+- **SQLite** di production tidak ideal jika ada banyak instance (file‑based, tidak bisa di‑share). Untuk skala, ganti ke PostgreSQL (gunakan `pg` dan `knex` atau `typeorm`).
+- **TensorFlow.js** di controller berjalan di browser, jadi tidak perlu di‑server.
+- Pastikan `CORS` di server sudah diatur (sudah ada di `src/server/index.ts`).
+- Untuk HTTPS, gunakan reverse proxy (Nginx/Caddy) dengan SSL.
+- Variabel lingkungan yang wajib di‑set:
+  - `PUBLIC_BASE_URL` – base URL untuk controller (digunakan untuk QR code dan redirect).
+  - `PORT` – (opsional, default 3000).
+
+---
+
+## 5. Verifikasi Deployment
+
+Setelah deploy, buka:
+- `/display` – pastikan halaman tampil dan QR code muncul.
+- Scan QR code dengan ponsel – pastikan controller terbuka dan bisa join ke room.
+- Buat room, join beberapa pemain, mulai game – pastikan semua fitur berjalan (drawing, AI inference, submit, leaderboard).
+
+Selamat mencoba!

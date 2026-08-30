@@ -1,0 +1,2546 @@
+
+MULTIPLAYER REAL-TIME AI DRAWING GUESSING GAME VIA QR CODE
+
+DOCUMENT TYPE: Implementation-grade Product Requirements Document
+PURPOSE: Source of truth for an AI coding agent / generative AI
+TARGET: A runnable full-stack web application for a public exhibition booth
+PRIMARY STACK: Node.js + Express.js + Socket.io + Phaser.js + Tailwind CSS
+AI STACK: TensorFlow.js-compatible image classification model
+DATABASE: SQLite for MVP, accessed through a server-side persistence layer
+LANGUAGE: TypeScript preferred. JavaScript is acceptable only if all interfaces
+and event contracts are explicitly documented and validated at runtime.
+
+======================================================================
+0. ANTI-HALLUCINATION / IMPLEMENTATION CONTRACT
+======================================================================
+
+THIS SECTION IS MANDATORY.
+
+The implementation AI MUST treat this PRD as the source of truth.
+The AI MUST NOT invent alternative product flows when a requirement is
+explicitly specified.
+
+If a technical detail is unspecified, the AI may choose a conventional
+implementation ONLY if:
+1. It does not change the user-visible workflow.
+2. It does not change the architecture responsibilities defined here.
+3. It does not change the Socket.io event contract semantics.
+4. It does not move authoritative game logic to an untrusted client.
+5. It does not remove or bypass QR-based room joining.
+6. It does not merge display and player applications into one user flow.
+7. It does not replace the AI drawing experience with text answers.
+8. It does not replace real-time Socket.io behavior with polling.
+9. It documents the choice in README.md under "Implementation Decisions".
+
+When two requirements appear to conflict:
+1. Prefer explicit requirements in later sections.
+2. Preserve server authority for game state and scoring.
+3. Preserve the exact end-to-end workflow in Section 4.
+4. Do not invent additional product features to resolve ambiguity.
+5. Never silently omit a requirement.
+
+The AI coding agent MUST NOT produce a fake demo, mock multiplayer,
+placeholder socket layer, simulated AI prediction, or static leaderboard
+while claiming the implementation is complete.
+
+The AI MUST implement real:
+- Express HTTP serving
+- Socket.io realtime communication
+- room lifecycle
+- player lifecycle
+- QR generation
+- mobile controller
+- drawing canvas
+- AI inference integration
+- authoritative round state
+- score calculation
+- persistent leaderboard
+- display rendering
+- disconnect/reconnect handling
+
+Any feature explicitly marked MVP MUST be implemented before optional
+features.
+
+======================================================================
+1. PRODUCT SUMMARY
+======================================================================
+
+AI Study Battle is a public-exhibition multiplayer web game.
+
+A large display acts as the central game screen. The display creates a
+game room and shows a QR Code.
+
+Visitors use their smartphones:
+1. Scan the QR Code.
+2. Open a controller webpage.
+3. Join the room with a nickname.
+4. Receive a drawing target.
+5. Draw the target with their finger on a mobile canvas.
+6. An AI model evaluates the drawing in the browser.
+7. The game determines when the AI has confidently recognized the target.
+8. The server validates the result and calculates the player's score.
+9. The large display shows the result and live competition status.
+10. A persistent leaderboard ranks the best scores.
+
+The primary exhibition experience is:
+
+SCAN -> JOIN -> WAIT -> DRAW -> AI RECOGNIZES -> SCORE -> LEADERBOARD -> NEXT ROUND
+
+The core visual promise is:
+
+ONE LARGE SCREEN + MANY SMARTPHONES + ONE REAL-TIME ROOM + AI DRAWING RECOGNITION
+
+======================================================================
+2. PRODUCT GOALS
+======================================================================
+
+G1. Zero-friction participation
+A visitor must not install a native app or create an account.
+
+G2. Real multiplayer
+Multiple smartphones must be able to participate in the same room
+simultaneously through Socket.io.
+
+G3. Real AI interaction
+The drawing must be evaluated by a real image classification model.
+The implementation must not fake predictions with hard-coded responses.
+
+G4. Strong exhibition presence
+The display must be readable from several meters away and communicate
+the current game state clearly.
+
+G5. Fair competition
+The server is authoritative for round lifecycle, timing, player identity,
+score calculation, and leaderboard writes.
+
+G6. Replayability
+After a round, a player can participate in the next round without
+scanning the QR again.
+
+G7. Extensibility
+The room/network architecture should permit future game modes without
+rewriting the entire application.
+
+======================================================================
+3. NON-GOALS FOR MVP
+======================================================================
+
+The MVP MUST NOT require:
+- Native Android app
+- Native iOS app
+- User registration
+- Email verification
+- Social login
+- Cloud-hosted AI inference API
+- Complex administrator dashboard
+- Microservice architecture
+- Multiple independent game servers
+- Voice chat
+- Payments
+- In-app purchases
+
+Do not add any of these merely to make the project look more advanced.
+
+======================================================================
+4. EXACT END-TO-END USER WORKFLOW
+======================================================================
+
+This is the canonical workflow. The implementation MUST follow it.
+
+------------------------------------------------------------
+4.1 DISPLAY BOOT
+------------------------------------------------------------
+
+1. Operator opens:
+   GET /display
+
+2. Express serves the display frontend.
+
+3. Display frontend loads:
+   - Socket.io client
+   - Phaser.js
+   - Tailwind CSS
+   - Display application JavaScript/TypeScript
+
+4. Display connects to Socket.io.
+
+5. Display sends:
+   display:create
+
+6. Server creates a new room.
+
+7. Server generates a unique 6-character Room ID.
+
+8. Server stores the room in memory for active gameplay.
+
+9. Server responds:
+   room:created
+
+10. Display receives:
+   - roomId
+   - room status
+   - game mode
+   - maximum player capacity
+   - controller URL
+
+11. Display generates or renders the QR Code for:
+    /controller?room=<ROOM_ID>
+
+12. Display enters LOBBY state.
+
+13. Display shows:
+    - game title
+    - QR Code
+    - "SCAN TO PLAY"
+    - Room ID
+    - current player count
+    - short instructions
+
+------------------------------------------------------------
+4.2 PLAYER SCANS QR
+------------------------------------------------------------
+
+1. Visitor scans the QR Code.
+
+2. Mobile browser opens:
+   /controller?room=<ROOM_ID>
+
+3. Controller frontend reads query parameter "room".
+
+4. Controller MUST reject the page as invalid if room parameter is absent.
+
+5. Controller connects to Socket.io.
+
+6. Controller sends:
+   player:join
+
+7. Payload:
+   {
+     roomId,
+     displayName
+   }
+
+8. Server validates:
+   - room exists
+   - room is joinable
+   - player capacity not exceeded
+   - name is valid
+   - socket is not already assigned to another player in that room
+
+9. Server generates a unique playerId.
+
+10. Server sends:
+    player:joined
+
+11. Server broadcasts to display:
+    player:joined
+
+12. Display adds the player to the lobby list.
+
+13. Controller changes from JOIN form to WAITING state.
+
+------------------------------------------------------------
+4.3 ROUND START
+------------------------------------------------------------
+
+Round start is server-controlled.
+
+1. A round starts only while room status is LOBBY.
+
+2. The operator may start the round through an operator control.
+
+3. Server changes:
+   LOBBY -> COUNTDOWN
+
+4. Server assigns:
+   roundId
+   targetWord
+   startAt
+   endAt
+
+5. Server broadcasts:
+   game:countdown
+
+6. Clients render countdown.
+
+7. After countdown:
+   Server changes:
+   COUNTDOWN -> ACTIVE
+
+8. Server broadcasts:
+   game:start
+
+9. Clients enter ACTIVE state.
+
+10. Input is rejected by the server before ACTIVE.
+
+------------------------------------------------------------
+4.4 DRAWING PHASE
+------------------------------------------------------------
+
+1. Each active player sees:
+   "DRAW: <TARGET>"
+
+2. The target is the same for all players in MVP.
+
+3. Player draws on an HTML5 Canvas using touch or pointer events.
+
+4. The controller must not require a keyboard.
+
+5. The AI model processes the drawing locally in the mobile browser.
+
+6. AI inference produces:
+   - predicted class
+   - confidence value
+
+7. The controller may render a local "AI GUESSES" panel.
+
+8. The controller does not directly set:
+   score
+   winner
+   authoritative round state
+
+------------------------------------------------------------
+4.5 SUCCESS DETECTION
+------------------------------------------------------------
+
+A player is considered locally "AI-detected" only when BOTH conditions
+are satisfied:
+
+1. predicted class equals targetWord
+2. confidence >= configured threshold
+
+Default confidence threshold:
+0.90
+
+The threshold MUST be configurable in a single shared configuration
+value and MUST NOT be duplicated as magic numbers throughout the project.
+
+The controller sends a result event to the server.
+
+Suggested event:
+player:solved
+
+Minimum semantic payload:
+{
+  playerId,
+  roundId,
+  prediction,
+  confidence
+}
+
+The server MUST NOT trust client score values.
+
+The server determines:
+- whether player belongs to the room
+- whether round is active
+- whether player has already solved this round
+- whether claimed prediction matches target
+- whether confidence meets server-configured minimum
+- solve timestamp
+- elapsed time
+- final score
+
+IMPORTANT:
+The AI model may execute in the browser, but the server remains the
+authority for game state and scoring.
+
+------------------------------------------------------------
+4.6 ROUND END
+------------------------------------------------------------
+
+A round ends when:
+- all eligible players have solved the target, OR
+- round timer reaches zero, whichever happens first.
+
+Default round duration:
+20 seconds.
+
+Default countdown:
+3 seconds.
+
+These values MUST be configuration constants.
+
+Server changes:
+ACTIVE -> GAME_OVER
+
+Server:
+1. freezes scores
+2. calculates final rankings for the round
+3. persists qualifying results
+4. broadcasts:
+   game:over
+   leaderboard:update
+
+Display:
+- shows winner/top performers
+- shows final scores
+- shows round summary
+- shows leaderboard
+
+Controller:
+- shows personal result
+- shows final score
+- shows personal rank if available
+- waits for next round
+
+------------------------------------------------------------
+4.7 NEXT ROUND
+------------------------------------------------------------
+
+When the operator starts a new round:
+
+GAME_OVER -> LOBBY -> COUNTDOWN -> ACTIVE
+
+Existing connected players remain associated with the room unless they
+disconnect or leave.
+
+Players do NOT need to rescan the QR Code to continue.
+
+The server resets per-round state:
+- solved status
+- round score contribution
+- timer
+- target
+- per-round prediction history if stored
+
+Persistent leaderboard data is NOT deleted during a normal new-round start.
+
+------------------------------------------------------------
+4.8 DISCONNECT / RECONNECT
+------------------------------------------------------------
+
+If a player disconnects:
+1. Server marks player disconnected.
+2. Player stops being eligible for active input.
+3. Display updates player status.
+4. The room and other players continue running.
+
+If Socket.io reconnect succeeds:
+1. Controller identifies the session/player.
+2. Server sends a state synchronization payload.
+3. Controller restores the latest valid room/round state.
+
+Do not reset the entire room because one player disconnects.
+
+======================================================================
+5. SYSTEM ARCHITECTURE
+======================================================================
+
+Use one Node.js application containing:
+- Express HTTP server
+- Socket.io realtime server
+- room/game services
+- database persistence layer
+
+Client surfaces:
+A. Display application
+B. Controller application
+
+Conceptual architecture:
+
+DISPLAY
+  |
+  | HTTP for assets
+  | Socket.io for realtime state
+  v
+NODE.JS SERVER
+  |
+  +-- Express
+  +-- Socket.io
+  +-- Room Manager
+  +-- Game Manager
+  +-- Score Manager
+  +-- Leaderboard Repository
+  |
+  v
+SQLITE
+
+CONTROLLER
+  |
+  +-- Canvas drawing
+  +-- TensorFlow.js inference
+  +-- Socket.io
+  +-- Mobile UI
+
+Server responsibility:
+- room creation
+- player membership
+- round state
+- target assignment
+- authoritative timer
+- score calculation
+- leaderboard persistence
+- validation
+- realtime broadcast
+
+Display responsibility:
+- Phaser rendering
+- large-screen UI
+- QR rendering
+- lobby UI
+- round UI
+- results UI
+- leaderboard UI
+
+Controller responsibility:
+- touch input
+- canvas
+- AI inference
+- local AI visualization
+- connection UX
+- player result display
+
+======================================================================
+6. PROJECT STRUCTURE
+======================================================================
+
+Use a structure close to:
+
+/src
+  /server
+    index.ts
+    /socket
+      registerDisplayHandlers.ts
+      registerPlayerHandlers.ts
+    /rooms
+      RoomManager.ts
+      Room.ts
+    /game
+      GameManager.ts
+      scoring.ts
+      targets.ts
+    /leaderboard
+      LeaderboardRepository.ts
+    /services
+      RoomService.ts
+      PlayerService.ts
+      RoundService.ts
+    /db
+      database.ts
+      migrations.ts
+    /utils
+      id.ts
+      validation.ts
+      time.ts
+
+  /client
+    /display
+      index.html
+      main.ts
+      socket.ts
+      displayState.ts
+      /game
+        PhaserGame.ts
+        scenes/
+      /ui
+        Lobby.ts
+        Countdown.ts
+        Results.ts
+        Leaderboard.ts
+        QRCodeView.ts
+
+    /controller
+      index.html
+      main.ts
+      socket.ts
+      controllerState.ts
+      /drawing
+        DrawingCanvas.ts
+        preprocessing.ts
+      /ai
+        model.ts
+        inference.ts
+      /ui
+        JoinScreen.ts
+        WaitingScreen.ts
+        DrawScreen.ts
+        ResultScreen.ts
+        ConnectionStatus.ts
+
+  /shared
+    constants.ts
+    types.ts
+    socketEvents.ts
+    protocol.ts
+
+/public
+  /assets
+  /models
+
+/tests
+  /unit
+  /integration
+
+README.md
+package.json
+tsconfig.json
+.env.example
+
+The exact file grouping may vary, but functional responsibilities MUST
+remain separated as specified.
+
+======================================================================
+7. TECHNOLOGY REQUIREMENTS
+======================================================================
+
+Backend:
+- Node.js
+- Express.js
+- Socket.io
+- SQLite
+- TypeScript preferred
+
+Display:
+- HTML
+- Tailwind CSS
+- Phaser.js
+- Socket.io client
+
+Controller:
+- HTML
+- Tailwind CSS
+- TypeScript/JavaScript
+- HTML5 Canvas
+- TensorFlow.js
+- Socket.io client
+
+QR:
+- Use a real QR generation library.
+- The generated QR MUST encode the exact controller URL for the room.
+
+Do not replace Socket.io with raw polling.
+
+Do not replace the drawing canvas with a text input.
+
+Do not replace AI inference with a hard-coded answer map.
+
+======================================================================
+8. ROUTES
+======================================================================
+
+REQUIRED:
+
+GET /
+Optional simple landing/instructions page.
+
+GET /display
+Large-screen application.
+
+GET /controller
+Mobile controller application.
+
+GET /health
+Returns basic server health information.
+
+Optional development endpoint:
+GET /debug/rooms
+MUST be disabled or protected in production.
+
+Controller URL format:
+ /controller?room=<ROOM_ID>
+
+Do not create a second player route that bypasses the specified route
+unless there is a documented technical need.
+
+======================================================================
+9. ROOM SYSTEM
+======================================================================
+
+A room has:
+
+roomId
+status
+displaySocketId
+gameMode
+playerIds
+currentRoundId
+createdAt
+maxPlayers
+
+Default:
+maxPlayers = 10
+
+The max player count MUST be configurable.
+
+Room status enum:
+LOBBY
+COUNTDOWN
+ACTIVE
+GAME_OVER
+RESETTING
+
+Only valid transitions are allowed:
+
+LOBBY -> COUNTDOWN
+COUNTDOWN -> ACTIVE
+ACTIVE -> GAME_OVER
+GAME_OVER -> LOBBY
+LOBBY -> RESETTING
+RESETTING -> LOBBY
+
+No client may directly set room.status.
+
+Room creation:
+- only a display client may request a new room
+- each display gets one active room in MVP
+- a room must have exactly one active display socket
+
+If display disconnects:
+- mark room unavailable for joining
+- stop starting new rounds
+- optionally retain transient state for reconnect grace period
+
+Room IDs:
+- exactly 6 characters
+- uppercase alphanumeric
+- avoid ambiguous characters when possible, such as O/0 and I/1
+- must pass collision check
+- use cryptographically strong randomness where available
+
+Example format:
+A7K92F
+
+Do not expose internal database primary keys as public Room IDs.
+
+======================================================================
+10. QR CODE SYSTEM
+======================================================================
+
+QR must encode:
+https://<PUBLIC_HOST>/controller?room=<ROOM_ID>
+
+The PUBLIC_HOST comes from configuration/environment.
+
+Example:
+PUBLIC_BASE_URL=https://pameran.example.com
+
+For local development:
+PUBLIC_BASE_URL=http://192.168.x.x:3000
+
+The QR generator MUST NOT invent a different route.
+
+QR lifecycle:
+1. Room created
+2. Controller URL generated
+3. QR rendered on display
+4. QR remains valid while room is active
+5. If room is reset/replaced, display must render the new QR
+
+QR error handling:
+- if PUBLIC_BASE_URL is missing, display must show operator-friendly
+  configuration error in development
+- do not silently generate an unusable localhost QR in production
+
+The UI should also show the textual URL/Room ID as a fallback.
+
+======================================================================
+11. SOCKET.IO EVENT CONTRACT
+======================================================================
+
+All events must be centralized in shared type definitions.
+
+MANDATORY EVENTS:
+
+DISPLAY -> SERVER
+display:create
+display:start-round
+display:reset-room
+display:next-round
+
+PLAYER -> SERVER
+player:join
+player:leave
+player:solved
+player:request-state-sync
+
+SERVER -> DISPLAY/PLAYER
+room:created
+room:state
+player:joined
+player:left
+player:status
+game:countdown
+game:start
+game:state
+player:solved
+player:result
+game:over
+leaderboard:update
+server:error
+state:sync
+
+Every event must have:
+- sender role
+- receiver role
+- payload definition
+- validation rules
+- state conditions
+- expected response/broadcast
+
+Do not use undocumented event names for core gameplay.
+
+Suggested event payloads:
+
+room:created
+{
+  roomId,
+  controllerUrl,
+  status,
+  gameMode,
+  maxPlayers
+}
+
+player:join
+{
+  roomId,
+  displayName
+}
+
+player:joined
+{
+  player: {
+    playerId,
+    displayName,
+    status
+  },
+  playerCount
+}
+
+game:countdown
+{
+  roundId,
+  secondsRemaining,
+  targetWord
+}
+
+game:start
+{
+  roundId,
+  targetWord,
+  startAt,
+  endAt
+}
+
+player:solved
+{
+  playerId,
+  roundId,
+  prediction,
+  confidence
+}
+
+player:result
+{
+  playerId,
+  roundId,
+  solved,
+  score,
+  elapsedMs,
+  rank
+}
+
+game:over
+{
+  roundId,
+  rankings
+}
+
+leaderboard:update
+{
+  entries: [
+    {
+      rank,
+      displayName,
+      score
+    }
+  ]
+}
+
+The exact serialization library is flexible.
+The semantic information is not.
+
+======================================================================
+12. SOCKET VALIDATION RULES
+======================================================================
+
+For every incoming event:
+1. identify socket
+2. identify current room/session assignment
+3. validate payload shape
+4. validate role
+5. validate room state
+6. validate ownership
+7. execute action only if valid
+
+Examples:
+
+player:solved MUST fail if:
+- socket has no player
+- player belongs to another room
+- roundId does not match current round
+- room is not ACTIVE
+- player already solved
+- prediction is invalid
+- confidence is outside [0,1]
+
+display:start-round MUST fail if:
+- socket is not the room's display socket
+- room is not LOBBY
+
+player:join MUST fail if:
+- room does not exist
+- room is unavailable
+- room is full
+- name invalid
+- socket already belongs to player
+
+On invalid event:
+- do not mutate authoritative state
+- emit server:error to requesting socket
+
+======================================================================
+13. PLAYER IDENTITY
+======================================================================
+
+Each player has:
+
+playerId
+socketId
+roomId
+displayName
+status
+connectedAt
+currentRoundId
+currentRoundScore
+totalScore if used
+solvedThisRound
+
+playerId MUST be server-generated.
+
+Display names:
+- max length: 16 characters
+- trim leading/trailing whitespace
+- reject empty names
+- sanitize output
+- normalize excessive whitespace
+- reject control characters
+- do not execute HTML from names
+
+Do not use displayName as a primary identity key.
+
+Anonymous play is intentional.
+
+======================================================================
+14. ROUND DATA MODEL
+======================================================================
+
+Round:
+- roundId
+- roomId
+- targetWord
+- status
+- startAt
+- endAt
+- createdAt
+
+Round status:
+COUNTDOWN
+ACTIVE
+GAME_OVER
+
+All target words must come from a controlled server-side target set.
+
+The MVP target must be known to both:
+- the AI model's supported classes
+- the game target selector
+
+The server MUST NOT select a word the AI model cannot classify.
+
+======================================================================
+15. TARGET WORD SYSTEM
+======================================================================
+
+Create a fixed initial set of 10-20 simple classes.
+
+Recommended MVP classes:
+cat
+dog
+car
+bicycle
+house
+tree
+apple
+book
+phone
+star
+
+The AI model and target list MUST use exactly matching class identifiers.
+
+Example:
+Class ID: bicycle
+Display label: BICYCLE
+
+The server stores class ID.
+The UI may show a user-friendly label.
+
+Before a target can be selected:
+- class must exist in configured target set
+- model support must be documented
+
+Do not generate arbitrary natural-language targets in MVP.
+
+Do not use classes for which the model has not been tested.
+
+======================================================================
+16. AI MODEL REQUIREMENTS
+======================================================================
+
+The MVP uses a real TensorFlow.js-compatible classifier.
+
+The AI model:
+- loads in the controller browser
+- receives processed canvas image data
+- returns class probabilities
+- maps probabilities to configured class identifiers
+
+The AI model may be:
+A. a project-trained model exported for TensorFlow.js
+OR
+B. an existing suitable model whose supported classes exactly match
+   the configured target list
+
+The AI implementation MUST document:
+- model format
+- class labels
+- preprocessing assumptions
+- input dimensions
+- normalization
+- loading path
+- browser compatibility
+- model version
+
+The implementation MUST NOT hard-code:
+"if drawing exists, return target".
+
+The prediction must come from actual model inference.
+
+======================================================================
+17. AI PREPROCESSING
+======================================================================
+
+Drawing canvas:
+- responsive
+- pointer/touch enabled
+- white or model-compatible background
+- dark stroke by default
+- stable coordinate mapping
+
+Before inference:
+1. obtain canvas image
+2. crop to bounding box when appropriate
+3. center drawing
+4. resize to model input size
+5. normalize according to model requirements
+6. run inference
+
+The preprocessing pipeline MUST be implemented as a reusable function.
+
+The same preprocessing must be used consistently.
+
+The UI may display the latest prediction:
+prediction
+confidence
+
+The UI MUST NOT imply certainty from low confidence.
+
+======================================================================
+18. AI PREDICTION LOOP
+======================================================================
+
+Default behavior:
+- inference begins after a meaningful amount of drawing exists
+- inference is throttled/debounced to avoid running the model on every
+  pointer event
+- latest result is displayed locally
+- inference is stopped after solve or round end
+
+Recommended configuration:
+AI_INFERENCE_INTERVAL_MS = 150-300
+
+The exact value may be tuned, but must be centralized.
+
+Example:
+DRAW
+ -> schedule inference
+ -> model predicts
+ -> render prediction
+ -> wait interval
+ -> predict again
+
+Do not perform expensive inference synchronously on every pointermove.
+
+======================================================================
+19. SOLVE CONDITION
+======================================================================
+
+Default:
+
+prediction.classId === targetWord
+AND
+prediction.confidence >= 0.90
+
+The controller detects the condition.
+
+The server independently checks:
+- correct round
+- player eligibility
+- target
+- confidence threshold
+- not already solved
+- solve time
+
+IMPORTANT TECHNICAL NOTE:
+The server cannot independently reproduce browser-side model inference
+unless the model is also installed server-side.
+
+Therefore the MVP treats the client prediction as an input claim,
+but the server remains authoritative about:
+- whether the event is valid
+- whether timing is valid
+- score formula
+- whether the player may solve
+- whether the leaderboard write is accepted
+
+For anti-cheat hardening, an optional later phase may perform server-side
+revalidation with the same model.
+
+Do not falsely claim that client-side inference alone provides
+tamper-proof anti-cheat.
+
+======================================================================
+20. TIMER SYSTEM
+======================================================================
+
+Server time is authoritative.
+
+Default:
+COUNTDOWN_SECONDS = 3
+ROUND_DURATION_MS = 20000
+
+On round start, server creates:
+startAt
+endAt
+
+Clients receive timestamps and render local countdown.
+
+The server checks current time when:
+- player solves
+- round ends
+- new input arrives
+
+A client-sent "elapsed time" MUST NOT be accepted as authoritative.
+
+Solve elapsed time:
+elapsedMs = serverNow - round.startAt
+
+If solve arrives after endAt:
+- reject as a valid solve
+- do not award score
+
+======================================================================
+21. SCORING SYSTEM
+======================================================================
+
+MVP score formula:
+
+baseScore = 1000
+
+timePenalty = floor(elapsedMs / 100)
+
+score = max(0, baseScore - timePenalty)
+
+Examples:
+3.1s -> 969
+5.0s -> 950
+12.0s -> 880
+20.0s -> 800, if solved exactly before timeout
+
+Optional bonus:
+confidenceBonus = floor((confidence - 0.90) * 500)
+
+Final:
+score = baseScore - timePenalty + confidenceBonus
+
+BUT:
+Do not add optional bonuses unless they are explicitly enabled in
+configuration. Default MVP may use only time-based scoring to keep
+rules easy to explain.
+
+Store final score on server.
+
+The player does not submit score.
+
+======================================================================
+22. ROUND COMPLETION
+======================================================================
+
+Round is complete when:
+A. timer ends
+OR
+B. every active eligible player has solved
+
+When complete:
+1. stop accepting solve events
+2. freeze rankings
+3. persist results
+4. broadcast game:over
+5. broadcast leaderboard:update
+
+Do not allow late results to modify a completed round.
+
+======================================================================
+23. LEADERBOARD
+======================================================================
+
+Leaderboard is global for the exhibition application.
+
+MVP:
+- top 10 players
+- persistent SQLite storage
+- sorted descending by total accepted score
+- current player highlighted when present
+
+Leaderboard entry fields:
+id
+displayName
+score
+roundId
+gameMode
+createdAt
+
+For MVP, the leaderboard may aggregate per-round scores by player name.
+However, because anonymous players can reuse names, the implementation
+MUST avoid claiming two same-named visitors are the same person.
+
+Recommended approach:
+- each player session has unique playerId
+- leaderboard stores each qualifying round result as a row
+- display label is displayName
+- rankings aggregate only by row unless player identity persistence
+  is explicitly introduced
+
+Tie-breaking:
+1. higher score wins
+2. if equal, faster elapsed time wins
+3. if still equal, earlier accepted timestamp wins
+
+======================================================================
+24. DATABASE REQUIREMENTS
+======================================================================
+
+SQLite tables:
+
+rooms
+- id
+- room_id
+- status
+- created_at
+
+rounds
+- id
+- round_id
+- room_id
+- target_word
+- started_at
+- ended_at
+- status
+
+round_results
+- id
+- round_id
+- player_id
+- display_name
+- score
+- elapsed_ms
+- confidence
+- created_at
+
+The active room/player state can remain in server memory for MVP.
+
+Persistent leaderboard results MUST be stored in SQLite.
+
+Do not persist socket IDs as permanent identity.
+
+Database operations must not block the high-frequency input loop.
+
+======================================================================
+25. DISPLAY UI REQUIREMENTS
+======================================================================
+
+The display is the primary exhibition surface.
+
+------------------------------------------------------------
+25.1 LOBBY UI
+------------------------------------------------------------
+
+Must show:
+- AI STUDY BATTLE
+- large QR Code
+- "SCAN TO PLAY"
+- room ID
+- player count
+- joined players
+- short instruction
+
+Example:
+
+AI STUDY BATTLE
+
+SCAN TO PLAY
+[ LARGE QR ]
+
+Room: A7K92F
+5 / 10 PLAYERS
+
+HAFIDZ
+ANDI
+CITRA
+BUDI
+RAKA
+
+Press START when ready.
+
+The QR Code must remain visible during the lobby.
+
+------------------------------------------------------------
+25.2 COUNTDOWN UI
+------------------------------------------------------------
+
+Large:
+3
+2
+1
+GO
+
+Also show player count.
+
+------------------------------------------------------------
+25.3 ACTIVE UI
+------------------------------------------------------------
+
+The Phaser canvas dominates the screen.
+
+Required UI:
+- target word
+- round timer
+- player avatars/entities or player cards
+- current solved status
+- scores/results
+- important AI result notifications
+
+Do not make small critical text.
+
+The display does NOT need to show each player's actual drawing in MVP.
+
+This is a deliberate design choice:
+the phone is the drawing surface;
+the display is the competition surface.
+
+------------------------------------------------------------
+25.4 GAME OVER UI
+------------------------------------------------------------
+
+Must show:
+- round ended
+- top players
+- scores
+- winner highlight
+- leaderboard
+- prompt for next round
+
+------------------------------------------------------------
+25.5 LEADERBOARD
+------------------------------------------------------------
+
+Display top 10.
+
+Highlight the highest new score.
+
+A record-breaking score should create a visible announcement:
+NEW RECORD!
+
+======================================================================
+26. PHASER REQUIREMENTS
+======================================================================
+
+Phaser is responsible for:
+- display-stage animation
+- background
+- player visualizations
+- effects
+- transitions
+- score popups
+- countdown
+- game-over presentation
+
+Phaser is NOT responsible for:
+- authoritative scoring
+- room creation
+- database writes
+- deciding server state
+
+Recommended scenes or equivalent states:
+Boot
+Lobby
+Countdown
+MainGame
+Results
+
+Network messages update a display state model.
+Phaser reads that state model and renders it.
+
+Do not put raw Socket.io callbacks throughout every Phaser scene.
+
+======================================================================
+27. CONTROLLER UI REQUIREMENTS
+======================================================================
+
+Controller must be mobile-first.
+
+------------------------------------------------------------
+27.1 JOIN SCREEN
+------------------------------------------------------------
+
+Show:
+AI STUDY BATTLE
+Room: A7K92F
+
+Nickname input
+JOIN GAME button
+
+Validate:
+- required
+- max 16 chars
+
+------------------------------------------------------------
+27.2 WAITING SCREEN
+------------------------------------------------------------
+
+Show:
+- player name
+- player number
+- connected status
+- "Waiting for next round"
+
+------------------------------------------------------------
+27.3 DRAW SCREEN
+------------------------------------------------------------
+
+Show:
+- current target
+- timer
+- large drawing canvas
+- CLEAR button
+- latest AI prediction
+- confidence meter
+- connection indicator
+
+Avoid scrolling during drawing.
+
+Touch/pointer interactions must not cause accidental browser scrolling
+or zooming.
+
+------------------------------------------------------------
+27.4 RESULT SCREEN
+------------------------------------------------------------
+
+Show:
+- success/fail
+- predicted class
+- score
+- elapsed time
+- personal rank if available
+- waiting for next round
+
+======================================================================
+28. DRAWING CANVAS REQUIREMENTS
+======================================================================
+
+Use HTML5 Canvas.
+
+Must support:
+- touch
+- pointer events
+- mouse for desktop debugging
+
+Default drawing behavior:
+- dark stroke
+- medium line width
+- round caps
+- round joins
+
+Buttons:
+CLEAR
+The canvas is reset.
+
+The controller MUST preserve the drawing until:
+- player clears it
+- round ends
+- new round starts
+
+No image file upload is required in MVP.
+
+======================================================================
+29. NETWORK OPTIMIZATION
+======================================================================
+
+The raw drawing does NOT need to be sent continuously through Socket.io
+in MVP.
+
+Reason:
+- AI inference occurs locally on the controller.
+- The large display does not need the complete drawing.
+- Sending every stroke would add unnecessary bandwidth and complexity.
+
+Socket.io is used for:
+- room membership
+- game state
+- solved event
+- results
+- leaderboard
+- connection state
+
+This distinction MUST be preserved.
+
+======================================================================
+30. RESPONSIVE DESIGN
+======================================================================
+
+Display:
+- 16:9 landscape optimized
+- fullscreen-friendly
+
+Controller:
+- portrait-first
+- usable between 320px and modern large phones
+- controls remain large
+- canvas uses available viewport
+
+Tailwind CSS may be used for layout and component styling.
+
+Do not depend on hover interactions for mobile controls.
+
+======================================================================
+31. CONNECTION UX
+======================================================================
+
+Controller must show:
+CONNECTING
+CONNECTED
+WAITING
+ACTIVE
+RECONNECTING
+DISCONNECTED
+ROOM_NOT_FOUND
+ROOM_FULL
+ROUND_ENDED
+
+If disconnected:
+- disable solve submission
+- show reconnecting
+- do not claim active success
+
+Display must also show:
+SERVER CONNECTED
+SERVER DISCONNECTED
+
+======================================================================
+32. ERROR HANDLING
+======================================================================
+
+Required errors:
+
+ROOM_NOT_FOUND
+ROOM_FULL
+INVALID_NAME
+ROOM_NOT_JOINABLE
+INVALID_EVENT
+NOT_AUTHORIZED
+NOT_ACTIVE
+ALREADY_SOLVED
+ROUND_EXPIRED
+SERVER_ERROR
+MODEL_LOAD_FAILED
+
+Map technical errors to human-readable UI.
+
+Example:
+ROOM_NOT_FOUND
+"Sorry, this game room is no longer available."
+
+MODEL_LOAD_FAILED
+"The AI model could not be loaded. Please refresh or contact the booth
+operator."
+
+Do not display raw stack traces to public users.
+
+======================================================================
+33. SECURITY
+======================================================================
+
+Implement:
+- payload schema validation
+- role validation
+- room ownership validation
+- player ownership validation
+- rate limiting or event throttling
+- display name sanitization
+- server-side score calculation
+- allowed target whitelist
+- confidence range validation
+- room membership checks
+
+Never trust:
+score
+elapsedMs
+winner
+roomStatus
+targetWord
+playerId ownership
+
+sent by the client.
+
+The client may report a prediction claim, but server decides whether
+the claim can affect scoring.
+
+======================================================================
+34. RATE LIMITING / ABUSE PROTECTION
+======================================================================
+
+At minimum:
+- throttle player:solved requests
+- reject repeated solve submissions after first accepted solve
+- optionally track malformed event frequency
+- optionally disconnect clients that continuously spam invalid packets
+
+The AI inference loop on the phone MUST also be throttled.
+
+Do not create a server event on every canvas pointer event.
+
+======================================================================
+35. CONFIGURATION
+======================================================================
+
+Put configurable values in one place.
+
+Example environment/config:
+
+NODE_ENV
+PORT
+PUBLIC_BASE_URL
+MAX_PLAYERS
+ROUND_DURATION_MS
+COUNTDOWN_SECONDS
+AI_CONFIDENCE_THRESHOLD
+AI_INFERENCE_INTERVAL_MS
+LEADERBOARD_LIMIT
+SQLITE_PATH
+
+Defaults:
+PORT=3000
+MAX_PLAYERS=10
+ROUND_DURATION_MS=20000
+COUNTDOWN_SECONDS=3
+AI_CONFIDENCE_THRESHOLD=0.90
+AI_INFERENCE_INTERVAL_MS=200
+LEADERBOARD_LIMIT=10
+
+Do not duplicate these values in multiple modules.
+
+======================================================================
+36. SERVER STATE MACHINES
+======================================================================
+
+ROOM STATE:
+
+LOBBY
+  |
+  v
+COUNTDOWN
+  |
+  v
+ACTIVE
+  |
+  v
+GAME_OVER
+  |
+  v
+LOBBY
+
+PLAYER STATE:
+
+CONNECTED
+  |
+  v
+WAITING
+  |
+  v
+ACTIVE
+  |
+  +----> SOLVED
+  |
+  +----> DISCONNECTED
+
+Player state must not be confused with room state.
+
+======================================================================
+37. STATE SYNCHRONIZATION
+======================================================================
+
+Create a canonical state snapshot:
+
+{
+  roomId,
+  roomStatus,
+  round: {
+    roundId,
+    targetWord,
+    startAt,
+    endAt,
+    status
+  },
+  players: [
+    {
+      playerId,
+      displayName,
+      status,
+      solved,
+      score
+    }
+  ]
+}
+
+When a client reconnects or requests synchronization:
+- server sends the current valid snapshot
+- client replaces local transient state with the snapshot
+- client does not invent missing values
+
+Use state synchronization after reconnect.
+
+======================================================================
+38. OPERATOR CONTROLS
+======================================================================
+
+MVP operator controls may be directly on /display.
+
+Required:
+START ROUND
+RESET ROOM
+
+Optional:
+NEXT ROUND
+PAUSE
+
+START ROUND:
+Allowed only in LOBBY.
+
+RESET ROOM:
+- ends any active round safely
+- clears active player/game state as configured
+- preserves persistent leaderboard
+- generates a new Room ID if operator explicitly resets the room identity
+
+Do not allow public controller clients to trigger START ROUND.
+
+======================================================================
+39. MULTIPLE PLAYERS
+======================================================================
+
+MVP maximum:
+10 active players per room.
+
+The architecture must support simultaneous players.
+
+Example:
+P01 Hafidz
+P02 Andi
+P03 Citra
+P04 Budi
+P05 Raka
+
+When one player solves:
+- only that player's score/status changes
+- other players remain active
+- game continues
+
+Do not stop the round immediately when the first player solves unless
+an explicit alternative game mode is implemented later.
+
+======================================================================
+40. PUBLIC EXHIBITION UX
+======================================================================
+
+The product must communicate itself without an operator explaining
+everything.
+
+The display must answer:
+"What is this?"
+"How do I join?"
+"What am I supposed to do?"
+"Who is winning?"
+
+Use short phrases:
+SCAN TO PLAY
+DRAW THE WORD
+BEAT THE AI
+BEAT THE LEADERBOARD
+
+Avoid long paragraphs on the game display.
+
+======================================================================
+41. AUDIO / HAPTIC
+======================================================================
+
+Optional enhancement:
+- countdown sound
+- success sound
+- new record sound
+
+Mobile:
+- navigator.vibrate where supported
+
+Haptic feedback must never be required for gameplay.
+
+Audio must not be required to understand the game.
+
+Browser autoplay restrictions must be respected.
+
+======================================================================
+42. AI FAILURE BEHAVIOR
+======================================================================
+
+If AI never recognizes the drawing before timer ends:
+- round continues
+- player gets 0 score for that round
+- controller shows:
+  "TIME'S UP"
+- display shows unresolved players or final status
+
+If model confidence is low:
+- show low-confidence prediction
+- do not award score
+
+If model loading fails:
+- controller shows model error
+- player cannot start drawing
+- server does not pretend the player has an AI result
+
+======================================================================
+43. NO FALSE CLAIMS
+======================================================================
+
+The product UI and documentation MUST NOT claim:
+- 100% AI accuracy
+- guaranteed <50ms latency
+- cheating impossible
+- prediction always correct
+
+Correct wording:
+- "AI is analyzing your drawing"
+- "AI confidence"
+- "Realtime"
+- "Designed for low-latency play"
+
+======================================================================
+44. TESTING REQUIREMENTS
+======================================================================
+
+Tests must cover:
+
+UNIT:
+- room ID generation
+- room collision handling
+- name validation
+- state transition validation
+- target selection
+- score calculation
+- tie-breaking
+- payload schema validation
+
+INTEGRATION:
+- display creates room
+- controller joins room
+- multiple controllers join same room
+- start round
+- countdown
+- active round
+- solve submission
+- score result
+- round end
+- leaderboard update
+- reconnect/state sync
+
+SECURITY:
+- player cannot modify another player
+- player cannot start a round
+- player cannot submit arbitrary score
+- invalid room rejected
+- invalid confidence rejected
+- duplicate solve rejected
+
+UI MANUAL TEST:
+- QR scan on phone
+- nickname join
+- drawing with touch
+- AI prediction display
+- success
+- timeout
+- reconnect
+- leaderboard
+
+======================================================================
+45. REQUIRED DEVELOPMENT TEST SCENARIO
+======================================================================
+
+The implementation must be testable using:
+- one desktop browser as display
+- at least three separate browser sessions as controllers
+
+Recommended:
+- Chrome normal window
+- Chrome incognito
+- Firefox/mobile emulator
+- actual smartphones on same network
+
+A valid manual test must demonstrate:
+
+1. Display creates Room A.
+2. Three players join.
+3. Player list updates in realtime.
+4. Operator starts round.
+5. All controllers receive same target.
+6. Players draw.
+7. At least one real model prediction reaches threshold.
+8. One player solves.
+9. Server calculates score.
+10. Display updates.
+11. Other players remain active.
+12. Timer ends.
+13. Leaderboard updates.
+14. New round can start without new QR scan.
+
+======================================================================
+46. PERFORMANCE REQUIREMENTS
+======================================================================
+
+Display:
+- target smooth animation up to approximately 60 FPS when hardware allows
+
+Controller:
+- canvas must remain responsive during drawing
+- AI inference must be throttled
+- UI must not freeze during inference
+
+Server:
+- do not perform database writes for every socket input
+- do not broadcast every canvas stroke
+- do not run expensive image processing on the hot socket loop
+
+Socket:
+- use compact JSON payloads
+- broadcast only meaningful state changes
+
+======================================================================
+47. ACCESSIBILITY / USABILITY
+======================================================================
+
+Minimum:
+- readable text
+- large touch targets
+- clear button states
+- sufficient contrast
+- visible connection state
+- text fallback for major visual instructions
+
+The game cannot rely exclusively on color.
+
+Buttons must communicate:
+normal
+pressed
+disabled
+
+======================================================================
+48. DEPLOYMENT REQUIREMENTS
+======================================================================
+
+Development:
+npm install
+npm run dev
+
+Production:
+npm run build
+npm start
+
+Provide:
+.env.example
+README.md
+
+Production should use HTTPS.
+
+Local LAN testing:
+- server listens on LAN-accessible interface
+- controller QR points to LAN host IP during local testing
+- all devices connect to the same network
+
+The README must explain:
+- how to get local IP
+- how to set PUBLIC_BASE_URL
+- how to test QR scanning
+- how to load the AI model
+- how to initialize SQLite
+
+======================================================================
+49. MODEL DEPLOYMENT REQUIREMENTS
+======================================================================
+
+The AI model files must be served as static assets or through a known
+model path.
+
+Recommended:
+ /public/models/
+
+The README must document:
+- how the model was created
+- class order
+- class labels
+- input shape
+- preprocessing
+- model files
+- browser compatibility
+
+The target list in:
+src/server/game/targets.ts
+(or equivalent)
+MUST match the model class labels.
+
+If the model cannot classify a configured target, that target MUST NOT
+be selectable.
+
+======================================================================
+50. DATA PRIVACY
+======================================================================
+
+No visitor account is required.
+
+Do not collect:
+- phone number
+- email
+- GPS
+- contacts
+- photos from device storage
+
+The drawing exists primarily in browser memory for the round.
+
+Leaderboard should store only:
+- display name
+- score
+- timing/result metadata necessary for the game
+
+Avoid unnecessary personal data.
+
+======================================================================
+51. LOGGING
+======================================================================
+
+Server logs should include:
+- room created
+- player joined
+- player left
+- round started
+- round ended
+- accepted solve
+- rejected solve
+- database error
+- socket error
+
+Do not log excessive raw drawing data.
+
+Do not log secrets.
+
+======================================================================
+52. OBSERVABILITY / DEBUG MODE
+======================================================================
+
+Optional development-only debug overlay:
+
+DISPLAY:
+- roomId
+- roomStatus
+- playerCount
+- roundId
+- socket state
+
+CONTROLLER:
+- roomId
+- playerId
+- socket state
+- latest prediction
+- confidence
+- model loaded
+
+Debug overlay MUST be disabled in production builds or hidden behind
+a development-only flag.
+
+======================================================================
+53. CODE QUALITY REQUIREMENTS
+======================================================================
+
+Use:
+- strict TypeScript if TypeScript
+- shared types
+- centralized constants
+- schema validation
+- small reusable services
+- clear naming
+- no unexplained magic values
+
+Avoid:
+- one giant server file
+- one giant React/Vue/etc. component
+- duplicated event names
+- duplicated validation
+- business rules inside UI components
+- business rules inside Socket.io transport callbacks
+
+Socket handler should delegate to services/game manager.
+
+======================================================================
+54. SERVER-SIDE RESPONSIBILITY MAP
+======================================================================
+
+Express:
+- serve pages/assets
+- health endpoint
+
+Socket.io:
+- transport layer
+- connection lifecycle
+- event delivery
+
+RoomManager:
+- create room
+- get room
+- remove/replace room
+- join player
+- leave player
+
+GameManager:
+- state transitions
+- countdown
+- target
+- timer
+- solve validation
+- round completion
+
+ScoreService:
+- score formula
+- ranking
+
+LeaderboardRepository:
+- SQLite reads/writes
+
+Validation:
+- payload validation
+- names
+- confidence
+- room/player ownership
+
+======================================================================
+55. CLIENT-SIDE RESPONSIBILITY MAP
+======================================================================
+
+DISPLAY:
+- render
+- QR
+- lobby
+- player list
+- Phaser
+- results
+- leaderboard
+
+CONTROLLER:
+- join form
+- canvas
+- AI model
+- prediction display
+- connection status
+- result UI
+
+Neither client may:
+- create authoritative rooms
+- change authoritative score
+- change round state
+- directly write database data
+
+======================================================================
+56. IMPLEMENTATION SEQUENCE
+======================================================================
+
+The coding agent MUST build in this order.
+
+PHASE 1 — BOOTSTRAP
+1. Initialize Node.js project.
+2. Add TypeScript if used.
+3. Add Express.
+4. Add Socket.io.
+5. Add Tailwind.
+6. Add Phaser.
+7. Add SQLite layer.
+8. Add scripts:
+   dev
+   build
+   start
+   test
+
+Acceptance:
+- server starts
+- /health works
+- /display loads
+- /controller loads
+
+PHASE 2 — ROOM + DISPLAY
+1. Implement RoomManager.
+2. Implement Room ID generation.
+3. Implement display:create.
+4. Implement room:created.
+5. Render room ID.
+6. Generate controller URL.
+7. Render QR.
+
+Acceptance:
+- refreshing /display creates/initializes a valid room
+- QR encodes correct controller URL
+- room stored in active server state
+
+PHASE 3 — PLAYER JOIN
+1. Implement controller room parsing.
+2. Implement player:join.
+3. Implement validation.
+4. Implement player ID.
+5. Implement player list on display.
+6. Implement waiting state.
+
+Acceptance:
+- 3 phones can join same room
+- duplicate/invalid conditions fail safely
+
+PHASE 4 — ROUND LIFECYCLE
+1. Implement state machine.
+2. Implement operator start.
+3. Implement countdown.
+4. Implement target selection.
+5. Implement server timer.
+6. Broadcast game:start.
+
+Acceptance:
+- round always transitions correctly
+- players cannot solve before ACTIVE
+
+PHASE 5 — DRAWING
+1. Implement responsive canvas.
+2. Implement clear.
+3. Implement drawing preprocessing.
+4. Ensure touch usability.
+
+Acceptance:
+- visitor can draw smoothly on phone
+
+PHASE 6 — AI
+1. Load real TensorFlow.js model.
+2. Implement preprocessing.
+3. Implement inference loop.
+4. Display predictions/confidence.
+5. Implement configured threshold.
+
+Acceptance:
+- model produces real prediction
+- model failure is handled
+- no fake prediction logic
+
+PHASE 7 — SOLVE + SCORE
+1. Implement player:solved.
+2. Implement server validation.
+3. Implement server timing.
+4. Implement scoring.
+5. Implement player result.
+
+Acceptance:
+- score is computed only by server
+- duplicate solve rejected
+
+PHASE 8 — RESULTS + LEADERBOARD
+1. Implement game:over.
+2. Save round_results.
+3. Query top 10.
+4. Render leaderboard.
+
+Acceptance:
+- leaderboard survives server/browser refresh
+- ranking/ties behave deterministically
+
+PHASE 9 — RECONNECT
+1. Handle socket reconnect.
+2. Implement state:sync.
+3. Restore controller UI.
+
+Acceptance:
+- disconnecting one player does not break room
+- reconnect gets correct current state
+
+PHASE 10 — POLISH
+1. Phaser visuals.
+2. Animation.
+3. sound/haptic optional.
+4. responsive refinements.
+5. exhibition readability.
+
+======================================================================
+57. ACCEPTANCE CRITERIA — FULL MVP
+======================================================================
+
+The MVP is complete ONLY if all statements below are true.
+
+A. DISPLAY
+[ ] /display loads successfully.
+[ ] Display establishes Socket.io connection.
+[ ] Display receives a unique roomId.
+[ ] Display renders QR Code.
+[ ] QR Code contains correct controller URL.
+[ ] Display shows player count.
+[ ] Display shows connected player names.
+[ ] Display shows countdown.
+[ ] Display shows active round.
+[ ] Display shows game over.
+[ ] Display shows leaderboard.
+
+B. ROOM
+[ ] Room IDs are server-generated.
+[ ] Room IDs are checked for collisions.
+[ ] Room state is server-authoritative.
+[ ] Only display socket can start/reset room state.
+
+C. PLAYER
+[ ] Controller can join from QR link.
+[ ] Player identity is server-generated.
+[ ] Nickname validation works.
+[ ] Multiple players can join.
+[ ] Player can disconnect without crashing room.
+[ ] Player can reconnect/state-sync.
+
+D. GAME
+[ ] Lobby state works.
+[ ] Countdown state works.
+[ ] Active state works.
+[ ] Game over state works.
+[ ] New round works.
+[ ] Target is server-selected.
+[ ] Timer is server-authoritative.
+
+E. DRAWING
+[ ] Canvas works on touch.
+[ ] Canvas is responsive.
+[ ] Clear works.
+[ ] Drawing remains local.
+
+F. AI
+[ ] A real model is loaded.
+[ ] Model inference returns a real prediction.
+[ ] Confidence is displayed.
+[ ] Prediction threshold is configurable.
+[ ] Model failure is handled.
+[ ] No hard-coded fake AI answer is used.
+
+G. SCORE
+[ ] Solve event is validated.
+[ ] Player cannot set score directly.
+[ ] Server determines elapsed time.
+[ ] Server calculates score.
+[ ] Duplicate solve is rejected.
+[ ] Late solve is rejected.
+
+H. LEADERBOARD
+[ ] Round result is persisted.
+[ ] Top 10 ranking works.
+[ ] Tie-breaking works.
+[ ] Refresh does not erase persistent results.
+
+I. SECURITY
+[ ] Invalid socket event fails safely.
+[ ] Player cannot control another player.
+[ ] Player cannot change room state.
+[ ] Display name is sanitized.
+[ ] Confidence is range-validated.
+[ ] Target is not client-authoritative.
+
+J. DOCUMENTATION
+[ ] README exists.
+[ ] .env.example exists.
+[ ] Local setup is documented.
+[ ] LAN QR testing is documented.
+[ ] Production build is documented.
+[ ] AI model integration is documented.
+[ ] Event contracts are documented.
+
+======================================================================
+58. DEMO SCRIPT FOR EXHIBITION
+======================================================================
+
+The final application must support this exact demo:
+
+1. Open /display on laptop connected to TV.
+2. Show "SCAN TO PLAY".
+3. Visitor scans QR.
+4. Visitor enters "Hafidz".
+5. Visitor joins.
+6. Display shows "Hafidz joined".
+7. Two or more additional visitors join.
+8. Operator presses START ROUND.
+9. Display counts down 3-2-1-GO.
+10. All players receive the same target:
+    BICYCLE
+11. Visitors draw on phones.
+12. Controllers display AI predictions.
+13. One player reaches:
+    bicycle / 0.90+
+14. Server accepts solve.
+15. Display announces:
+    PLAYER GOT IT
+16. Server calculates score.
+17. Display updates score.
+18. Timer continues for other players.
+19. Timer ends.
+20. Display shows final results.
+21. SQLite result is persisted.
+22. Leaderboard updates.
+23. Operator starts next round.
+24. Existing controllers remain usable.
+25. No new QR scan is required.
+
+======================================================================
+59. EXPECTED AI-CODING-AGENT OUTPUT
+======================================================================
+
+The coding agent must produce:
+
+1. Complete project source code.
+2. package.json.
+3. lockfile if package manager supports it.
+4. TypeScript configuration if applicable.
+5. Tailwind configuration/build setup.
+6. Express + Socket.io server.
+7. Display frontend.
+8. Controller frontend.
+9. Shared event/type definitions.
+10. RoomManager.
+11. GameManager.
+12. Score service.
+13. SQLite persistence layer.
+14. Real QR generation.
+15. Real AI model loading/inference.
+16. Validation.
+17. Reconnect/state synchronization.
+18. Tests.
+19. README.
+20. .env.example.
+
+The final output must be runnable after following README instructions.
+
+======================================================================
+60. DEFINITION OF DONE
+======================================================================
+
+"Done" means:
+- the project installs
+- the project builds
+- the server runs
+- display works
+- QR works
+- controller works
+- multiplayer works
+- AI works
+- scoring works
+- leaderboard persists
+- reconnect works
+- tests/manual verification work
+- documentation explains setup
+
+A visually polished interface without the above functional behavior is
+NOT considered complete.
+
+======================================================================
+61. OPTIONAL POST-MVP EXTENSIONS
+======================================================================
+
+These MUST NOT interfere with MVP.
+
+Possible future features:
+- multiple game modes
+- different target categories
+- adaptive difficulty
+- personalized challenge sets
+- AI model improvements
+- server-side AI revalidation
+- multi-room support
+- admin dashboard
+- event-specific leaderboards
+- QR room history
+- visual replay of player drawings
+- educational analytics
+
+Do not implement these before MVP unless time/resources allow.
+
+======================================================================
+62. FINAL IMPLEMENTATION PRINCIPLE
+======================================================================
+
+Build the application as a real full-stack multiplayer product.
+
+The canonical data/control flow is:
+
+DISPLAY REQUEST
+ -> EXPRESS
+ -> SOCKET.IO
+ -> ROOM CREATION
+ -> ROOM ID
+ -> CONTROLLER URL
+ -> QR CODE
+ -> MOBILE SCAN
+ -> CONTROLLER JOIN
+ -> SERVER PLAYER ID
+ -> LOBBY
+ -> SERVER COUNTDOWN
+ -> SERVER TARGET
+ -> MOBILE CANVAS
+ -> LOCAL AI INFERENCE
+ -> PREDICTION CLAIM
+ -> SOCKET.IO
+ -> SERVER VALIDATION
+ -> SERVER TIMING
+ -> SERVER SCORE
+ -> SQLITE RESULT
+ -> LEADERBOARD
+ -> DISPLAY RESULTS
+ -> NEXT ROUND
+
+Do not replace this chain with a simpler but behaviorally different
+implementation.
+
+The product's central identity is:
+"Visitors use their own phones to draw. AI tries to recognize their
+drawings. The server coordinates the multiplayer competition. The big
+screen turns the individual AI interactions into a public game show."
+
+======================================================================
+END OF PRD
+======================================================================
